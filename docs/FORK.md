@@ -78,7 +78,7 @@ DSH 0.2.3-alpha.4+ 的 `createSharedFetchHandler` 只有路由声明 `requestBod
 
 ```powershell
 npm install
-npm test          # 40 个用例
+npm test          # 43 个用例（含 3 条设置面板接线：跨作用域复制按钮 → RPC / confirm）
 npm run check     # 包名 / 模块 id / 版本与协议 / 入口 / fork 功能 / 行为基线
 npm pack --dry-run
 ```

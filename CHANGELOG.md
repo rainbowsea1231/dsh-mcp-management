@@ -27,8 +27,9 @@
 
 - 包名 `dsh-mcp-management-plus`；仓库/问题链接改到 fork；`README.md` 增加 Plus 说明与英文 README。
 - 补齐 MIT `LICENSE`（保留原作者署名）与 `NOTICE.md`；CHANGELOG 在本节之后保留上游记录。
-- 测试 40 条：保留并修正 1.0.0 时代的 apply / host / import / parity 测试（去掉过时的浏览器导航测试），
-  新增两条 copy 测试；`scripts/check.mjs` 校验新包名、模块 id、版本/协议、fork 改动与归属文件。
+- 测试 43 条：保留并修正 1.0.0 时代的 apply / host / import / parity 测试（去掉过时的浏览器导航测试），
+  新增两条 host copy 测试 + 三条设置面板接线测试（不带真浏览器与真 React，跑 client.js 并点击复制按钮）；
+  `scripts/check.mjs` 校验新包名、模块 id、版本/协议、fork 改动与归属文件。
 - 与上游 1.1.1 相同的插件 id 与 RPC 路径；**不能和原版同时启用**，先卸载 `dsh-mcp-management`。
 
 ## 上游更新记录（1.1.1 及更早）

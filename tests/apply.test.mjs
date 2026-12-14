@@ -94,6 +94,7 @@ test('apply: 没有 loader 也能起来，RPC 通道按约定路径注册', asyn
     apply(host.ctx, { profileDir: root })
     assert.equal(host.rpc.path, '/api/mcp-management')
     assert.deepEqual(host.rpc.methods, ['POST'])
+    assert.equal(host.rpc.requestBody, 'buffered')
     assert.equal(typeof host.rpc.fetch, 'function')
     assert.deepEqual([...host.handlers.keys()].sort(), ['agent/created', 'agent/disposed'])
 

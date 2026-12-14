@@ -83,6 +83,9 @@ export function apply(ctx, rawConfig) {
       const dispose = rpcCtx.connection.fetch.register({
         path: RPC_PATH,
         methods: ['POST'],
+        // DSH 0.2.3-alpha.4+ 按这个字段决定 bridge 是否读取请求体；漏了就只能拿到空 Request，
+        // request.json() 失败 → 400 invalid client-request envelope。
+        requestBody: 'buffered',
         fetch: async (request) => {
           const envelope = await readClientRequest(request)
           if (envelope === undefined) return new Response('invalid client-request envelope', { status: 400 })

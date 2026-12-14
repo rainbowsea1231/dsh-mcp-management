@@ -83,10 +83,11 @@ npm run check     # 包名 / 模块 id / 版本与协议 / 入口 / fork 功能 
 npm pack --dry-run
 ```
 
-发布（本 fork 的 npm 账号已登录时）：
+发布（npm 现在要求发布账号开启 2FA，或使用 Bypass 2FA 的 Granular Access Token；
+本机账号当前 `tfa: false`，具体步骤与坑见 [RELEASE.md](RELEASE.md)）：
 
 ```powershell
-npm publish
+npm publish --access public --registry=https://registry.npmjs.org/
 ```
 
 ## 上游同步

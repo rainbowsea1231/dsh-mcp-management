@@ -1,5 +1,5 @@
 # ── 依赖 ────────────────────────────────────────────────
-# 插件本体不装依赖，js-yaml / MCP SDK 从 profile 解析
+# npm install 装出的依赖；package-lock.json 要提交，保证测试可复现
 node_modules/
 .pnpm-store/
 package-lock.json.bak
@@ -33,6 +33,8 @@ tmp/
 mcp-debug.json
 
 # ── 本地配置 / 密钥 ─────────────────────────────────────
+# 每个项目自己的 DSH 状态（本机的 .dsh/mcp.yml 由插件管），不进插件仓库
+.dsh/
 .env
 .env.*
 !.env.example

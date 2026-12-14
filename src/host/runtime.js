@@ -154,13 +154,18 @@ export function createRuntime(ctx, paths, logger) {
       return
     }
     const rows = read.servers.map(toEntryRow)
+    if (rows.length === 0) {
+      // 清单清零即拆挂载，对齐项目侧行为：mountSummary 只有真挂上东西才计数。
+      if (runtime.global.tree !== undefined) {
+        stopTree(runtime.global.tree)
+        runtime.global.tree = undefined
+      }
+      runtime.global.mountError = undefined
+      dumpState('global-empty')
+      return
+    }
     try {
       if (runtime.global.tree === undefined) {
-        if (rows.length === 0) {
-          runtime.global.mountError = undefined
-          dumpState('global-empty')
-          return
-        }
         runtime.global.tree = createTree(ctx, baseUrl)
       }
       await updateWithRetry(runtime.global.tree, rows)
@@ -169,10 +174,6 @@ export function createRuntime(ctx, paths, logger) {
     } catch (error) {
       runtime.global.mountError = errorText(error)
       logger?.warn?.(`全局 MCP 挂载失败：${runtime.global.mountError}`)
-      if (rows.length === 0) {
-        stopTree(runtime.global.tree)
-        runtime.global.tree = undefined
-      }
     }
     dumpState('global')
   }
@@ -198,6 +199,9 @@ export function createRuntime(ctx, paths, logger) {
     state.servers = read.servers
     state.warnings = read.warnings
     state.error = read.error
+    // 首轮同步就开监听：文件还缺失 / 空 / 坏时同样注册（fs.watchFile 能盯住
+    // 尚未存在的路径），「文件从无到有」才有机会触发热挂载。
+    watchProjectFile(state.dir)
     if (read.status === 'invalid') {
       dumpState('agent-invalid')
       return
@@ -215,7 +219,6 @@ export function createRuntime(ctx, paths, logger) {
       state.tree = tree
       await updateWithRetry(tree, rows)
       state.mountError = undefined
-      watchProjectFile(state.dir)
     } catch (error) {
       state.mountError = errorText(error)
       logger?.warn?.(`项目 MCP 挂载失败（${state.dir}）：${state.mountError}`)
@@ -292,6 +295,7 @@ export function createRuntime(ctx, paths, logger) {
   }
 
   return {
+    ctx,
     runtime,
     paths,
     syncGlobal,

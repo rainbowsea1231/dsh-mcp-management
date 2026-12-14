@@ -44,8 +44,8 @@ test('快照与用例数量一致（新增用例后要重生成快照）', () =>
 
 test('公开形状：inject 与 __internals 键与快照一致（插件名是显式变更）', async () => {
   const host = await import('../src/host/index.js')
-  // 显式新增：JSON 导入的解析器（只加不改，别顺手删别的键）
-  const ADDED_INTERNALS = ['parseMcpJson']
+  // 显式新增（1.0.0 的导入解析器 + 1.1.x 的 /mcp 命令入口）：只加不改，别顺手删别的键
+  const ADDED_INTERNALS = ['parseMcpJson', 'parseMcpArgs', 'runMcpCommand', 'registerMcpCommand']
   assert.equal(host.name, 'mcp-management')
   assert.deepEqual(host.inject, snapshot.shape.inject)
   assert.deepEqual(Object.keys(host.__internals).sort(), [...snapshot.shape.internals, ...ADDED_INTERNALS].sort())

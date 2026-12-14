@@ -19,7 +19,7 @@ export async function probeServer(server, timeoutMs = 8000) {
       '@modelcontextprotocol/sdk/client/index.js',
       '@modelcontextprotocol/sdk/dist/esm/client/index.js',
     )
-    client = new Client({ name: 'dsh-mcp-management-probe', version: PLUGIN_VERSION }, { capabilities: {} })
+    client = new Client({ name: 'dsh-mcp-management-plus-probe', version: PLUGIN_VERSION }, { capabilities: {} })
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`探测超时（${timeoutMs}ms）`)), timeoutMs))
     let transport
     if (server.transport === 'stdio') {

@@ -18,6 +18,7 @@
 
 import { normalizeServerRow } from './servers.js'
 import { errorText, isRecord } from './util.js'
+import { importFromProfile } from './yaml.js'
 
 /** 常见的“外面还包一层”的键，按优先级排。 */
 const WRAPPER_KEYS = ['mcpServers', 'mcp_servers', 'mcpservers', 'mcp', 'servers', 'mcpServersList']
@@ -35,20 +36,106 @@ export function parseMcpJson(text) {
   if (repaired) warnings.push('JSON 里有尾随逗号，已按标准 JSON 修正')
   const shape = shapeOf(value)
   const entries = collectEntries(value, warnings)
+  return normalizeEntries(entries, warnings, shape, 'JSON')
+}
+
+function normalizeEntries(entries, warnings, shape, format) {
   const servers = []
   const seen = new Set()
   entries.forEach((entry, index) => {
     const server = buildServer(entry, index, warnings)
     if (server === undefined) return
     if (seen.has(server.name)) {
-      warnings.push(`第 ${index + 1} 条：名称 "${server.name}" 在这一份 JSON 里重复，只保留第一条`)
+      warnings.push(`第 ${index + 1} 条：名称 "${server.name}" 在这一份 ${format} 里重复，只保留第一条`)
       return
     }
     seen.add(server.name)
     servers.push(server)
   })
-  if (entries.length === 0) warnings.push('没有从这份 JSON 里找到 MCP 服务器声明')
+  if (entries.length === 0) warnings.push(`没有从这份 ${format} 里找到 MCP 服务器声明`)
   return { servers, warnings, shape }
+}
+
+export function parseClaudeMcp(text) {
+  let result
+  try {
+    result = parseJsonLoose(text)
+  } catch {
+    throw new Error('Claude JSON 解析失败，请检查 JSON 语法')
+  }
+  const { value, repaired } = result
+  if (!isRecord(value?.mcpServers)) throw new Error('Claude 配置需要包含顶层 mcpServers 对象')
+  const warnings = repaired ? ['JSON 里有尾随逗号，已按标准 JSON 修正'] : []
+  const entries = toNameEntries(value.mcpServers).map((entry) => {
+    if (!isRecord(entry.row)) return entry
+    const row = { ...entry.row }
+    const fields = [row.command, row.args, row.cwd, row.env, row.url, row.headers]
+    if (hasClaudeVariable(fields)) {
+      warnings.push(`${entry.nameHint}：Claude 变量表达式未展开，请换成当前环境的值后再启用`)
+      row.enabled = false
+    }
+    if (row.type === 'sse' || row.transport === 'sse') {
+      warnings.push(`${entry.nameHint}：DSH 需要 Streamable HTTP 地址，请更新 SSE 地址后再启用`)
+      row.enabled = false
+    }
+    if (isRecord(row.oauth)) {
+      warnings.push(`${entry.nameHint}：Claude OAuth 配置需在 DSH 中重新配置，已停用`)
+      row.enabled = false
+    }
+    return { ...entry, row }
+  })
+  return normalizeEntries(entries, warnings, 'mcpServers', 'Claude JSON')
+}
+
+function hasClaudeVariable(value) {
+  if (typeof value === 'string') return /\$\{[^}]+\}/.test(value)
+  if (Array.isArray(value)) return value.some(hasClaudeVariable)
+  return isRecord(value) && Object.values(value).some(hasClaudeVariable)
+}
+
+export async function parseCodexMcp(text) {
+  let parse
+  try {
+    ({ parse } = await importFromProfile('smol-toml', 'smol-toml/dist/index.js'))
+  } catch {
+    throw new Error('TOML 解析组件未安装，请更新或重新安装 MCP 管理插件')
+  }
+  let value
+  try {
+    value = parse(stripCodeFence(text))
+  } catch (error) {
+    // 解析器的原始错误会包含输入片段，可能带有请求头或密钥。
+    const position = Number.isInteger(error?.line) ? `（第 ${error.line} 行）` : ''
+    throw new Error(`Codex TOML 解析失败${position}，请检查 TOML 语法`)
+  }
+  if (!isRecord(value.mcp_servers)) throw new Error('Codex 配置需要包含顶层 [mcp_servers.<名称>] 表')
+  const warnings = []
+  const entries = Object.entries(value.mcp_servers).map(([nameHint, config]) => {
+    if (!isRecord(config)) return { nameHint, row: config }
+    const row = {
+      command: config.command,
+      args: config.args,
+      cwd: config.cwd,
+      env: config.env,
+      url: config.url,
+      headers: config.http_headers,
+      enabled: config.enabled,
+    }
+    if (typeof config.tool_timeout_sec === 'number' && config.tool_timeout_sec > 0) {
+      row.toolCallTimeoutMs = config.tool_timeout_sec * 1000
+    }
+    const manualFields = ['bearer_token_env_var', 'env_http_headers', 'env_vars', 'enabled_tools', 'disabled_tools', 'scopes', 'oauth_resource']
+      .filter((key) => config[key] !== undefined && !(isRecord(config[key]) && Object.keys(config[key]).length === 0)
+        && !(Array.isArray(config[key]) && config[key].length === 0 && key !== 'enabled_tools'))
+    if (manualFields.length > 0) {
+      warnings.push(`${nameHint}：${manualFields.join('、')} 需要手动迁移，已停用`)
+      row.enabled = false
+    }
+    const unsupported = ['startup_timeout_sec', 'startup_timeout_ms', 'required'].filter((key) => config[key] !== undefined)
+    if (unsupported.length > 0) warnings.push(`${nameHint}：未迁移 ${unsupported.join('、')}`)
+    return { nameHint, row }
+  })
+  return normalizeEntries(entries, warnings, 'mcp_servers', 'Codex TOML')
 }
 
 /** 只做“这段文本能不能变成服务器”的判断，给面板做即时预览也用得上。 */
@@ -82,18 +169,18 @@ export function parseJsonLoose(text) {
 }
 
 export function stripJsonWrapper(text) {
-  let body = String(text === undefined || text === null ? '' : text)
-    .replace(/^\uFEFF/, '')
-    .trim()
-  const fenced = /^```[\w-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/.exec(body)
-  if (fenced !== null) body = fenced[1].trim()
   // 只删整行注释：行内的 // 可能是 URL，不能碰
-  body = body
+  return stripCodeFence(text)
     .split(/\r?\n/)
     .filter((line) => !/^\s*\/\//.test(line))
     .join('\n')
     .trim()
-  return body
+}
+
+function stripCodeFence(text) {
+  const body = String(text ?? '').replace(/^\uFEFF/, '').trim()
+  const fenced = /^```[\w-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/.exec(body)
+  return fenced === null ? body : fenced[1].trim()
 }
 
 /** 删掉对象 / 数组末尾多出来的逗号（字符串里的逗号不受影响）。 */

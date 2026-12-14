@@ -1,5 +1,5 @@
 /**
- * dsh-mcp-management — 宿主入口（plugin entry）。
+ * dsh-mcp-management-plus — 宿主入口（plugin entry）。
  *
  * 这里只做装配：解析路径 → 建 runtime → 接事件 → 注册 RPC 通道。
  * 具体实现分散在：
@@ -11,10 +11,12 @@
  *   migrate.js  旧 cordis.patch.yml 顶层 mcp-client 行的识别与摘除
  *   probe.js    「测试」按钮的真连通探测
  *   rpc.js      /api/mcp-management 的动作实现与分发
+ *   command.js  `/mcp` 指令：同一批动作的输入框入口
  *
  * 挂载模型见 docs/architecture.md；面板行为见 README.md。
  */
 
+import { registerMcpCommand, runMcpCommand, parseMcpArgs } from './command.js'
 import { PLUGIN_NAME, RPC_PATH } from './constants.js'
 import { toEntryRow } from './entries.js'
 import { parseMcpJson } from './import.js'
@@ -42,6 +44,9 @@ export const __internals = {
   probeServer,
   dispatch,
   createRuntime,
+  parseMcpArgs,
+  runMcpCommand,
+  registerMcpCommand,
 }
 
 export function apply(ctx, rawConfig) {
@@ -104,6 +109,11 @@ export function apply(ctx, rawConfig) {
         void dispose()
       }
     }, `${name}: rpc channel`)
+  })
+
+  // `/mcp` 指令：commands 服务是 base bundle 的一行，取不到就静默降级（面板 / RPC 照旧）。
+  ctx.inject(['commands'], (cmdCtx) => {
+    cmdCtx.effect(() => registerMcpCommand(cmdCtx, runtime, logger), `${name}: /mcp command`)
   })
 
   logger.info('%s active (global: %s, project: %s)', name, paths.globalFile, paths.projectFile)

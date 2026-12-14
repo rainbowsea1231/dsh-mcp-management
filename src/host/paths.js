@@ -54,6 +54,10 @@ export function resolvePaths(config) {
 /** Windows 路径大小写不敏感，比较前统一一下。 */
 export function samePath(left, right) {
   if (left === undefined || right === undefined) return false
-  const normalize = (value) => String(value).replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase()
-  return normalize(left) === normalize(right)
+  const a = String(left)
+  const b = String(right)
+  const windows = process.platform === 'win32' || [a, b].every((value) => /^[a-z]:[\\/]/i.test(value) || value.startsWith('\\\\'))
+  if (!windows) return a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
+  const normalize = (value) => value.replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase()
+  return normalize(a) === normalize(b)
 }

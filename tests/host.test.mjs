@@ -33,6 +33,8 @@ function stubRuntime(root) {
       projectFile: join('.dsh', 'mcp.yml'),
       patchFile: join(root, 'cordis.patch.yml'),
       debugFile: '',
+      // 不读开发机真实的侧边栏工作区数据，让 state 的 projects 只来自 stub 的会话
+      workspaceFile: join(root, 'no-workspaces.json'),
     },
     runtime: { global: { tree: undefined, mountError: undefined, servers: [] }, agents: new Map(), paths: {} },
     // 一个“正在跑”的会话，这样 guessProjectDir 会落到 projectDir 而不是 process.cwd()
@@ -178,6 +180,90 @@ test('项目作用域：写到 <dir>/.dsh/mcp.yml，缺少 dir 时取当前会�
   })
 })
 
+test('copy: 全局 → 项目，配置原样复制，同名需 replace 才覆盖', async () => {
+  await inTemp('copy-global-project', async (root, runtime) => {
+    const saved = await dispatch(runtime, 'save', {
+      scope: 'global',
+      server: {
+        name: 'ida',
+        transport: 'stdio',
+        command: 'x.exe',
+        args: ['--stdio'],
+        env: { IDADIR: 'D:\\tools\\ida' },
+        toolCallTimeoutMs: 300000,
+      },
+    })
+    assert.equal(saved.ok, true)
+
+    const copied = await dispatch(runtime, 'copy', { from: 'global', to: 'project', dir: runtime.projectDir, name: 'ida' })
+    assert.equal(copied.ok, true)
+    assert.equal(copied.value.copied, 'ida')
+    assert.equal(copied.value.from, 'global')
+    assert.equal(copied.value.to, 'project')
+    assert.equal(copied.value.replaced, false)
+    assert.equal(copied.value.file, join(runtime.projectDir, '.dsh', 'mcp.yml'))
+
+    const global = await readServersFile(runtime.paths.globalFile)
+    const project = await readServersFile(copied.value.file)
+    assert.equal(project.status, 'ok')
+    assert.equal(project.servers.length, 1)
+    assert.deepEqual(project.servers[0], global.servers[0])
+    assert.ok(readFileSync(copied.value.file, 'utf8').startsWith(PROJECT_FILE_HEADER))
+
+    // 项目里的副本停用后，不带 replace 再复制 → 拒绝且不改目标
+    await dispatch(runtime, 'toggle', { scope: 'project', dir: runtime.projectDir, name: 'ida', enabled: false })
+    const duplicate = await dispatch(runtime, 'copy', { from: 'global', to: 'project', dir: runtime.projectDir, name: 'ida' })
+    assert.equal(duplicate.ok, false)
+    assert.equal(duplicate.error.code, 'duplicate-name')
+    assert.equal((await readServersFile(copied.value.file)).servers[0].enabled, false)
+
+    // replace: true 才用源配置覆盖同名条目
+    const replaced = await dispatch(runtime, 'copy', { from: 'global', to: 'project', dir: runtime.projectDir, name: 'ida', replace: true })
+    assert.equal(replaced.ok, true)
+    assert.equal(replaced.value.replaced, true)
+    assert.equal((await readServersFile(copied.value.file)).servers[0].enabled, undefined)
+    // 源配置不动
+    assert.deepEqual((await readServersFile(runtime.paths.globalFile)).servers, global.servers)
+  })
+})
+
+test('copy: 项目 → 全局；缺名、同作用域、坏源文件都有明确错误码', async () => {
+  await inTemp('copy-project-global', async (root, runtime) => {
+    const saved = await dispatch(runtime, 'save', {
+      scope: 'project',
+      server: { name: 'web', transport: 'streamable-http', url: 'https://example.test/mcp', headers: { Authorization: 'Bearer T' } },
+    })
+    assert.equal(saved.ok, true)
+
+    const copied = await dispatch(runtime, 'copy', { from: 'project', to: 'global', dir: runtime.projectDir, name: 'web' })
+    assert.equal(copied.ok, true)
+    assert.equal(copied.value.to, 'global')
+    assert.deepEqual((await readServersFile(runtime.paths.globalFile)).servers[0], (await readServersFile(saved.value.file)).servers[0])
+
+    const missing = await dispatch(runtime, 'copy', { from: 'global', to: 'project', dir: runtime.projectDir, name: 'ghost' })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.error.code, 'not-found')
+
+    const same = await dispatch(runtime, 'copy', { from: 'global', to: 'global', name: 'web' })
+    assert.equal(same.ok, false)
+    assert.equal(same.error.code, 'same-scope')
+
+    const badScope = await dispatch(runtime, 'copy', { from: 'global', to: 'elsewhere', name: 'web' })
+    assert.equal(badScope.ok, false)
+    assert.equal(badScope.error.code, 'invalid-scope')
+
+    // 目标文件坏掉时默认拒绝，overwrite: true 才允许从空列表重建
+    const projectFile = join(runtime.projectDir, '.dsh', 'mcp.yml')
+    writeFileSync(projectFile, 'servers: [\n', 'utf8')
+    const invalidTarget = await dispatch(runtime, 'copy', { from: 'global', to: 'project', dir: runtime.projectDir, name: 'web' })
+    assert.equal(invalidTarget.ok, false)
+    assert.equal(invalidTarget.error.code, 'file-invalid')
+    const overwrite = await dispatch(runtime, 'copy', { from: 'global', to: 'project', dir: runtime.projectDir, name: 'web', overwrite: true })
+    assert.equal(overwrite.ok, true)
+    assert.equal((await readServersFile(projectFile)).servers[0].name, 'web')
+  })
+})
+
 test('invalid 文件：默认拒绝写入，overwrite 才覆盖重建', async () => {
   await inTemp('invalid-flow', async (root, runtime) => {
     writeFileSync(runtime.paths.globalFile, 'servers: [\n  - name: x\n', 'utf8')
@@ -209,7 +295,7 @@ test('state：返回两个作用域、项目清单与路径', async () => {
     assert.equal(value.value.project.dir, runtime.projectDir)
     assert.deepEqual(value.value.legacy, { count: 0, names: [] })
     assert.equal(value.value.paths.globalFile, runtime.paths.globalFile)
-    assert.deepEqual(value.value.projects, [{ dir: runtime.projectDir, sessions: 1, running: 1 }])
+    assert.deepEqual(value.value.projects, [{ dir: runtime.projectDir, title: '', sessions: 1, running: 1 }])
   })
 })
 
